@@ -355,6 +355,11 @@ if orders:
 
             for d in future_date_list:
                 render_date_card(d)
+
+            def extend_calendar():
+                st.session_state.expand_days += 1
+
+            st.button("➕ 이후 일정 10일 더 펼치기", key="calendar_more_bottom", on_click=extend_calendar, use_container_width=True)
             
             st.markdown("---")
             st.subheader("📌 범위 외 잔여 및 익월 입고 예정 일정")
