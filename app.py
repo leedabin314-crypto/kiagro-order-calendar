@@ -251,8 +251,9 @@ if orders:
     updated = '마지막 일정 업데이트: 저장 이력 없음' if last_excel_update is None else '마지막 일정 업데이트: '+last_excel_update[0].astimezone(ZoneInfo('Asia/Seoul')).strftime('%Y년 %m월 %d일 %H시 %M분')+' 한국 시간'
     payload = json.dumps(dict(rows=voice_rows,today=base_date.strftime('%Y-%m-%d'),updated=updated), ensure_ascii=True).replace('<', '\\u003c')
     st.subheader('🎙 AI 음성 비서', anchor='voice-assistant')
-    with st.expander('음성 비서 열기', expanded=False):
-        components.html(Path(__file__).with_name('voice.html').read_text(encoding='utf-8').replace('__DATA__',payload), height=590, scrolling=True)
+    st.html('<a href="#voice-assistant" class="voice-launch" style="display:inline-block;padding:12px 20px;border-radius:12px;background:#1769aa;color:white;text-decoration:none">🎙 음성 비서 시작</a>')
+    with st.container(key='voice_panel'):
+        components.html(Path(__file__).with_name('voice.html').read_text(encoding='utf-8').replace('__DATA__',payload), height=650, scrolling=True)
 
     tab1, tab2, tab3 = st.tabs(["📅 입고 캘린더 메인", "🏷️ 모델명 매핑 관리", "📋 파싱된 원본 데이터"])
     
