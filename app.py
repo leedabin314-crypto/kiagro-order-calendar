@@ -9,6 +9,40 @@ from storage import connect, setup, read, save, merge, KEYS
 # 페이지 설정
 st.set_page_config(page_title="3M 입고 일정 캘린더 관리 시스템", layout="wide")
 
+
+# 모바일 전용 레이아웃 (PC 레이아웃 유지)
+st.html("""
+<style>
+.mobile-search-fab { display: none !important; }
+#product-search { scroll-margin-top: 4.5rem; }
+@media (max-width: 767px) {
+  .stMainBlockContainer { padding: 3.5rem 0.85rem 5.5rem !important; }
+  .stMain h1 { font-size: 1.45rem !important; line-height: 1.4 !important; }
+  .stMain h2 { font-size: 1.15rem !important; line-height: 1.4 !important; }
+  .stMain h3 { font-size: 1.05rem !important; line-height: 1.4 !important; }
+  .stMain [data-testid="stMarkdownContainer"] p { font-size: 0.88rem; line-height: 1.55; overflow-wrap: anywhere; word-break: keep-all; }
+  .stMain [data-testid="stMarkdownContainer"] h1,
+  .stMain [data-testid="stMarkdownContainer"] h2,
+  .stMain [data-testid="stMarkdownContainer"] h3 { overflow-wrap: anywhere; word-break: keep-all; }
+  .stMain [data-testid="stButton"] button,
+  .stMain [data-testid="stDownloadButton"] button { min-height: 44px; width: 100%; white-space: normal; }
+  .stMain [data-testid="stTabs"] [role="tablist"] { overflow-x: auto; gap: 0.4rem; }
+  .stMain [data-testid="stTabs"] [role="tab"] { flex-shrink: 0; }
+  .st-key-calendar_layout > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"],
+  .st-key-calendar_controls > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
+  .st-key-calendar_layout > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+  .st-key-calendar_controls > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important; }
+  [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] { display: grid !important; grid-template-columns: minmax(0,1fr) auto; gap: 0.35rem 0.65rem !important; }
+  [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { width: 100% !important; min-width: 0 !important; }
+  [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) { grid-area: 1 / 1; }
+  [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) { grid-area: 2 / 1 / 3 / 3; }
+  [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) { grid-area: 1 / 2; text-align: right; }
+  .mobile-search-fab { display: flex !important; position: fixed; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); width: 56px; height: 56px; border-radius: 50%; background: #1769aa; color: white !important; align-items: center; justify-content: center; box-shadow: 0 3px 12px #0004; z-index: 999; text-decoration: none !important; }
+  .mobile-search-fab:focus-visible { outline: 3px solid #ffbf47; outline-offset: 3px; }
+}
+</style>
+""")
+
 st.title("📦 3M 입고 일정 캘린더 자동 생성기")
 st.markdown("사무실 직원 공유용 실무 대시보드 | 취소 건 빨간색 강조 및 오늘 기준 정렬")
 
@@ -181,14 +215,16 @@ if orders:
     tab1, tab2, tab3 = st.tabs(["📅 입고 캘린더 메인", "🏷️ 모델명 매핑 관리", "📋 파싱된 원본 데이터"])
     
     with tab1:
-        col_left, col_right = st.columns([7, 3])
+        with st.container(key="calendar_layout"):
+            col_left, col_right = st.columns([7, 3])
         
         with col_left:
             st.subheader("🗓️ 입고 일정 캘린더 (오늘 기준 정렬)")
             
 
             
-            c_b1, c_b2, c_b3 = st.columns([2, 2, 2])
+            with st.container(key="calendar_controls"):
+                c_b1, c_b2, c_b3 = st.columns([2, 2, 2])
             with c_b1:
                 past_btn_label = "📂 과거 이력 숨기기" if st.session_state.show_past else "📁 과거 이력 펼쳐보기 (최근 7일)"
                 if st.button(past_btn_label):
@@ -243,7 +279,7 @@ if orders:
                 
                 day_items = df_filtered[df_filtered['기준일자_str'] == d_str]
                 
-                with st.container(border=True):
+                with st.container(border=True, key=f"day_card_{d:%Y%m%d}"):
                     col_d1, col_d2, col_d3 = st.columns([2, 6, 1])
                     with col_d1:
                         st.markdown(date_title)
@@ -298,7 +334,8 @@ if orders:
             )
 
         with col_right:
-            st.markdown("### 🔍 제품별 입고 일정 검색")
+            st.subheader("🔍 제품별 입고 일정 검색", anchor="product-search")
+            st.html('''<a class="mobile-search-fab" href="#product-search" aria-label="제품별 입고 일정 검색으로 이동" title="제품 검색"><span aria-hidden="true" style="font-size:26px;line-height:1">🔍</span></a>''')
             st.markdown("<p style='font-size: 13px; color: #666;'>특정 제품의 예정된 입고 일정을 전부 조회합니다. (지난 일정 제외)</p>", unsafe_allow_html=True)
             
             unique_models = sorted(df_filtered['단축모델명'].dropna().unique().tolist())
