@@ -14,6 +14,10 @@ st.set_page_config(page_title="3M 입고 일정 캘린더 관리 시스템", lay
 st.html("""
 <style>
 .mobile-nav { display: none !important; }
+.st-key-voice_panel, [data-testid="stElementContainer"]:has(.st-key-voice_panel), [data-testid="stElementContainer"]:has(.voice-launch) { position: fixed !important; width: 0 !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; z-index: 1001; }
+.voice-launch { position: fixed; top: 65px; right: 28px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: #1769aa; color: white !important; text-decoration: none !important; font-size: 23px; z-index: 1002; }
+@media (max-width: 767px) { .voice-launch { display: none !important; } }
+
 #calendar-top, #today-schedule, #product-search { scroll-margin-top: 5rem; }
 #product-search { scroll-margin-top: 4.5rem; }
 @media (max-width: 767px) {
@@ -250,10 +254,8 @@ if orders:
         voice_rows.append(dict(model=str(r['단축모델명']), code=str(r.get('3M 제품 번호','')), date=str(r['기준일자_str']), qty=qty, unit=str(r['단위 (UOM)']), cancel=('취소' in str(r.get('라인 상태','')) or '취소' in str(r.get('전체 주문 상태',''))), review=bool(r.get('_review',False))))
     updated = '마지막 일정 업데이트: 저장 이력 없음' if last_excel_update is None else '마지막 일정 업데이트: '+last_excel_update[0].astimezone(ZoneInfo('Asia/Seoul')).strftime('%Y년 %m월 %d일 %H시 %M분')+' 한국 시간'
     payload = json.dumps(dict(rows=voice_rows,today=base_date.strftime('%Y-%m-%d'),updated=updated), ensure_ascii=True).replace('<', '\\u003c')
-    st.subheader('🎙 AI 음성 비서', anchor='voice-assistant')
-    st.html('<a href="#voice-assistant" class="voice-launch" style="display:inline-block;padding:12px 20px;border-radius:12px;background:#1769aa;color:white;text-decoration:none">🎙 음성 비서 시작</a>')
     with st.container(key='voice_panel'):
-        components.html(Path(__file__).with_name('voice.html').read_text(encoding='utf-8').replace('__DATA__',payload), height=650, scrolling=True)
+        components.html(Path(__file__).with_name('voice.html').read_text(encoding='utf-8').replace('__DATA__',payload), height=0, scrolling=True)
 
     tab1, tab2, tab3 = st.tabs(["📅 입고 캘린더 메인", "🏷️ 모델명 매핑 관리", "📋 파싱된 원본 데이터"])
     
@@ -335,8 +337,9 @@ if orders:
                         st.caption("입고 예정 없음")
                     for _, row in day_items.sort_values('단축모델명').iterrows():
                         cancelled = '취소' in str(row.get('라인 상태','')) or '취소' in str(row.get('전체 주문 상태',''))
-                        status = ':red[**취소**]' if cancelled else ':orange[**확인 필요**]' if row.get('_review') else ':blue[**오늘**]' if today else ':green[**예정**]' if d > base_date else '과거 일정'
-                        st.markdown(f"{status} · **{row['단축모델명']}** / {row['출고 예정 수량 (PGI 전)']} {row['단위 (UOM)']}")
+                        status = ':red[**취소**]' if cancelled else ':orange[**확인 필요**]' if row.get('_review') else ':blue[**오늘**]' if today else '' if d > base_date else '과거 일정'
+                        prefix = f"{status} · " if status else ""
+                        st.markdown(f"{prefix}**{row['단축모델명']}** / {row['출고 예정 수량 (PGI 전)']} {row['단위 (UOM)']}")
 
             if st.session_state.show_past and past_date_list:
                 st.markdown("### 📂 [과거 이력 내역]")
