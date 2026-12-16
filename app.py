@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from io import BytesIO
 import json, hmac
-from storage import connect, setup, read, save, merge, KEYS
+from storage import connect, setup, read, save, merge, KEYS, review_setup, reviews, protected_keys, record_candidates, resolve
 
 # 페이지 설정
 st.set_page_config(page_title="3M 입고 일정 캘린더 관리 시스템", layout="wide")
@@ -113,8 +113,9 @@ def show_last_excel_update():
         saved_at, summary = last_excel_update
         saved_at = saved_at.astimezone(ZoneInfo("Asia/Seoul"))
         st.caption(f"🕒 마지막 일정 업데이트: {saved_at:%Y-%m-%d %H:%M:%S} (한국 시간)")
-        if summary.get("conflicts"):
-            st.warning("마지막 업로드에 분할 배송 확인 필요 항목이 있습니다.")
+        n = sum(r[4] in ("pending","hold") for r in review_items)
+        if n: st.warning(f"분할 배송 확인 필요 {n}건 · 분할 배송 관리 탭에서 확인하세요.")
+        elif summary.get("conflicts") and not review_items: st.warning("이전 충돌 상세가 없습니다. 마지막 엑셀을 다시 저장하세요.")
 
 stage = "SECRETS"
 try:
@@ -132,9 +133,11 @@ try:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         stage = "SETUP"
         setup(conn)
+        review_setup(conn)
         stage = "READ"
         orders, mapping = read(conn)
         last_excel_update = read_last_excel_update(conn)
+        review_items = reviews(conn)
         stage = "COMMIT"
 except Exception as exc:
     # Never print exception text, DSN, credentials or traceback.
@@ -176,9 +179,11 @@ if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploade
         records = json.loads(incoming.to_json(orient='records',date_format='iso',force_ascii=False))
         with connect(dsn) as conn:
             old, mapping = read(conn,True)
-            new_orders, counts = merge(old,records,base_date.strftime('%Y-%m-%d'),full)
+            new_orders, counts = merge(old,records,base_date.strftime('%Y-%m-%d'),full,protected_keys(conn))
+            record_candidates(conn,old,counts)
             save(conn,new_orders,mapping,old,counts)
             new_update = read_last_excel_update(conn)
+            review_items = reviews(conn)
         orders = new_orders
         last_excel_update = new_update
         st.sidebar.success(f"신규 {counts['new']} / 수정 {counts['updated']} / 유지 {counts['same']} / 확인 {counts['missing']}")
@@ -257,7 +262,7 @@ if orders:
     with st.container(key='voice_panel'):
         components.html(Path(__file__).with_name('voice.html').read_text(encoding='utf-8').replace('__DATA__',payload), height=0, scrolling=True)
 
-    tab1, tab2, tab3 = st.tabs(["📅 입고 캘린더 메인", "🏷️ 모델명 매핑 관리", "📋 파싱된 원본 데이터"])
+    tab1, tab2, tab3, tab4 = st.tabs(["📅 입고 캘린더 메인", "🏷️ 모델명 매핑 관리", "📋 파싱된 원본 데이터", f"⚠️ 분할 배송 관리 ({sum(r[4] in ('pending','hold') for r in review_items)})"])
     
     with tab1:
         with st.container(key="calendar_layout"):
@@ -437,6 +442,14 @@ if orders:
     with tab3:
         st.subheader("📋 파싱된 전체 주문 데이터")
         st.dataframe(df_filtered[['고객 이름', '납품처 이름', '3M 주문 번호', '단축모델명', '출고 예정 수량 (PGI 전)', '단위 (UOM)', '헤더 납품요청일', '최신 예상 배송일', '기준일자_str', '라인 상태']], use_container_width=True)
+
+    with tab4:
+        st.subheader("분할 배송 확인 관리")
+        if not admin:
+            st.info("관리자 PIN을 입력하면 상세 비교 및 처리가 가능합니다.")
+        else:
+            from review_ui import render_reviews
+            render_reviews(st, pd, dsn, review_items, export_excel)
 
 else:
     st.warning("⚠️ 좌측 사이드바에서 원본 엑셀 파일을 업로드해 주세요.")

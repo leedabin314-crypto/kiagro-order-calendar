@@ -8,7 +8,7 @@ OBD = '납품서 (OBD#)'
 def identity(row):
     return tuple(str(row.get(k) or '').strip() for k in KEYS)
 
-def merge(old, incoming, today, full):
+def merge(old, incoming, today, full, protected=()):
     rows = {k: dict(v) for k,v in old.items()}
     seen=set(); counts=dict(new=0,updated=0,same=0,missing=0)
     groups={}
@@ -18,11 +18,14 @@ def merge(old, incoming, today, full):
         groups.setdefault(key,[]).append(row)
     blocked=set()
     counts['conflicts']=[]
+    counts['candidates']=[]
     def ref(r): return str(r.get(OBD) or '').strip()
     def signature(r):
         return tuple(str(r.get(c) or '') for c in ('최신 예상 배송일','최신 예상 출고일','출고 예정 수량 (PGI 전)','출고 수량 (PGI 완료)'))
     for key, batch in groups.items():
         existing=[k for k,v in rows.items() if identity(v['data'])==key]
+        if key in protected and sorted(json.dumps(rows[k]['data'],sort_keys=True) for k in existing)!=sorted(json.dumps(r,sort_keys=True) for r in batch):
+            blocked.update(existing); counts['conflicts'].append(' / '.join(key)); counts['candidates'].append([list(key),batch]); continue
         available=set(existing); assigned={}
         # Match unique delivery references, then exact shipment signatures.
         for mode in ('ref','signature','quantity'):
@@ -45,7 +48,7 @@ def merge(old, incoming, today, full):
                 assigned[remaining.pop()]=k; available.remove(k)
         # Do not guess when old and new unreferenced shipments cannot be matched.
         if remaining and available and any(not ref(batch[i]) or any(not ref(rows[k]['data']) for k in available) for i in remaining):
-            blocked.update(existing); counts['conflicts'].append(' / '.join(key)); continue
+            blocked.update(existing); counts['conflicts'].append(' / '.join(key)); counts['candidates'].append([list(key),batch]); continue
         import uuid
         for i,row in enumerate(batch):
             k=assigned.get(i) or json.dumps([*key,ref(row),uuid.uuid4().hex],ensure_ascii=False)
@@ -54,6 +57,7 @@ def merge(old, incoming, today, full):
             counts['new' if prev is None else 'same' if prev==value else 'updated']+=1
             rows[k]=value
     if full:
+        blocked.update(k for k,v in rows.items() if identity(v['data']) in protected)
         for k,v in rows.items():
             r=v['data']; status=str(r.get('라인 상태') or '')+str(r.get('전체 주문 상태') or '')
             if k not in seen and k not in blocked and r.get('기준일자_str','')>=today and not r.get('실제 출고일') and '취소' not in status:
@@ -74,3 +78,47 @@ def read(conn, lock=False):
 def save(conn, rows, mapping, previous, summary):
     conn.execute('INSERT INTO calendar_history(previous,summary) VALUES (%s,%s)',(Jsonb(previous),Jsonb(summary)))
     conn.execute('UPDATE calendar_state SET orders=%s,mapping=%s WHERE id=1',(Jsonb(rows),Jsonb(mapping)))
+
+
+def review_setup(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS split_review (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, group_key jsonb NOT NULL, before_rows jsonb NOT NULL, candidate jsonb NOT NULL, status text NOT NULL DEFAULT 'pending', created_at timestamptz DEFAULT now(), after_rows jsonb, reason text, resolved_at timestamptz)")
+
+def group_rows(rows,key):
+    return {k:v for k,v in rows.items() if identity(v['data'])==tuple(key)}
+
+def reviews(conn):
+    return conn.execute('SELECT id,group_key,before_rows,candidate,status,created_at,after_rows,reason,resolved_at FROM split_review ORDER BY id DESC').fetchall()
+
+def protected_keys(conn):
+    return {tuple(r[0]) for r in conn.execute("SELECT DISTINCT group_key FROM split_review WHERE status IN ('pending','hold','applied','kept','restored')").fetchall()}
+
+def record_candidates(conn,old,counts):
+    for key,batch in counts.pop('candidates',[]):
+        before=group_rows(old,key)
+        if conn.execute("SELECT 1 FROM split_review WHERE group_key=%s AND candidate=%s AND before_rows=%s AND status IN ('pending','hold','kept')",(Jsonb(key),Jsonb(batch),Jsonb(before))).fetchone(): continue
+        conn.execute("UPDATE split_review SET status='superseded' WHERE group_key=%s AND status IN ('pending','hold')",(Jsonb(key),))
+        conn.execute('INSERT INTO split_review(group_key,before_rows,candidate) VALUES (%s,%s,%s)',(Jsonb(key),Jsonb(before),Jsonb(batch)))
+
+def resolve(conn,rid,action,reason,edited=None):
+    import uuid
+    old,mapping=read(conn,True)
+    r=conn.execute('SELECT group_key,before_rows,candidate,status,after_rows FROM split_review WHERE id=%s FOR UPDATE',(rid,)).fetchone()
+    if not r: raise ValueError('확인 건이 없습니다.')
+    key,before,batch,status,after=r
+    current=group_rows(old,key)
+    if action=='restore':
+        if status!='applied' or current!=after: raise ValueError('이후 변경이 있어 복원할 수 없습니다.')
+        replacement=before; target='restored'
+    else:
+        if status not in ('pending','hold') or current!=before: raise ValueError('일정이 변경되었습니다. 최신 엑셀을 다시 확인하세요.')
+        if action=='hold': replacement=current; target='hold'
+        elif action=='keep': replacement=current; target='kept'
+        elif action=='apply':
+            replacement={}; target='applied'
+            for row in (edited if edited is not None else batch):
+                if identity(row)!=tuple(key): raise ValueError('주문 식별자가 변경되었습니다.')
+                replacement[json.dumps([*key,uuid.uuid4().hex],ensure_ascii=False)]={'data':row,'review':False}
+        else: raise ValueError('잘못된 처리 방식')
+    new={k:v for k,v in old.items() if k not in current}; new.update(replacement)
+    save(conn,new,mapping,old,{'split_review':rid,'action':action,'reason':reason})
+    conn.execute('UPDATE split_review SET status=%s,after_rows=%s,reason=%s,resolved_at=now() WHERE id=%s',(target,Jsonb(replacement),reason,rid))
