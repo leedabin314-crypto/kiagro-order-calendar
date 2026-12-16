@@ -118,6 +118,8 @@ if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploade
             orders, counts = merge(old,records,base_date.strftime('%Y-%m-%d'),full)
             save(conn,orders,mapping,old,counts)
         st.sidebar.success(f"신규 {counts['new']} / 수정 {counts['updated']} / 유지 {counts['same']} / 확인 {counts['missing']}")
+        if counts.get("conflicts"):
+            st.sidebar.warning("분할 배송 변경 확인 필요 (기존 기록 유지): " + "; ".join(counts["conflicts"]))
     except ValueError as e: st.sidebar.error(str(e))
     except Exception: st.sidebar.error("저장 실패: 데이터베이스 또는 파일 형식을 확인하세요.")
 if admin:
