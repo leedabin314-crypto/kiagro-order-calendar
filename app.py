@@ -96,6 +96,22 @@ HOLIDAYS_2026_INFO = {
 
 base_date = datetime.now(ZoneInfo("Asia/Seoul")).replace(hour=0,minute=0,second=0,microsecond=0,tzinfo=None)
 st.sidebar.caption(f"오늘 (한국 시간): {base_date:%Y-%m-%d}")
+def read_last_excel_update(conn):
+    # Only Excel import history, not model mapping or cancellation actions.
+    return conn.execute("""SELECT created_at, summary FROM calendar_history
+        WHERE summary ? 'new' AND summary ? 'updated' AND summary ? 'same'
+        ORDER BY id DESC LIMIT 1""").fetchone()
+
+def show_last_excel_update():
+    if last_excel_update is None:
+        st.caption("🕒 마지막 일정 업데이트: 저장 이력 없음")
+    else:
+        saved_at, summary = last_excel_update
+        saved_at = saved_at.astimezone(ZoneInfo("Asia/Seoul"))
+        st.caption(f"🕒 마지막 일정 업데이트: {saved_at:%Y-%m-%d %H:%M:%S} (한국 시간)")
+        if summary.get("conflicts"):
+            st.warning("마지막 업로드에 분할 배송 확인 필요 항목이 있습니다.")
+
 stage = "SECRETS"
 try:
     dsn = st.secrets["DATABASE_URL"]
@@ -109,10 +125,12 @@ try:
         raise ValueError("missing connection parameters")
     stage = "CONNECT"
     with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         stage = "SETUP"
         setup(conn)
         stage = "READ"
         orders, mapping = read(conn)
+        last_excel_update = read_last_excel_update(conn)
         stage = "COMMIT"
 except Exception as exc:
     # Never print exception text, DSN, credentials or traceback.
@@ -154,8 +172,11 @@ if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploade
         records = json.loads(incoming.to_json(orient='records',date_format='iso',force_ascii=False))
         with connect(dsn) as conn:
             old, mapping = read(conn,True)
-            orders, counts = merge(old,records,base_date.strftime('%Y-%m-%d'),full)
-            save(conn,orders,mapping,old,counts)
+            new_orders, counts = merge(old,records,base_date.strftime('%Y-%m-%d'),full)
+            save(conn,new_orders,mapping,old,counts)
+            new_update = read_last_excel_update(conn)
+        orders = new_orders
+        last_excel_update = new_update
         st.sidebar.success(f"신규 {counts['new']} / 수정 {counts['updated']} / 유지 {counts['same']} / 확인 {counts['missing']}")
         if counts.get("conflicts"):
             st.sidebar.warning("분할 배송 변경 확인 필요 (기존 기록 유지): " + "; ".join(counts["conflicts"]))
@@ -287,6 +308,7 @@ if orders:
                 today = d == base_date
                 if today:
                     st.html('<div id="today-schedule"></div>')
+                    show_last_excel_update()
                 label = f"{d:%m/%d} ({w_kr}) · {len(day_items)}건"
                 label = ("🔵 오늘 · " if today else "🟢 " if d > base_date else "⚪ ") + label
                 if holiday_name:
