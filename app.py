@@ -13,7 +13,8 @@ st.set_page_config(page_title="3M 입고 일정 캘린더 관리 시스템", lay
 # 모바일 전용 레이아웃 (PC 레이아웃 유지)
 st.html("""
 <style>
-.mobile-search-fab { display: none !important; }
+.mobile-nav { display: none !important; }
+#calendar-top, #today-schedule, #product-search { scroll-margin-top: 5rem; }
 #product-search { scroll-margin-top: 4.5rem; }
 @media (max-width: 767px) {
   .stMainBlockContainer { padding: 3.5rem 0.85rem 5.5rem !important; }
@@ -37,8 +38,12 @@ st.html("""
   [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) { grid-area: 1 / 1; }
   [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) { grid-area: 2 / 1 / 3 / 3; }
   [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) { grid-area: 1 / 2; text-align: right; }
-  .mobile-search-fab { display: flex !important; position: fixed; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); width: 56px; height: 56px; border-radius: 50%; background: #1769aa; color: white !important; align-items: center; justify-content: center; box-shadow: 0 3px 12px #0004; z-index: 999; text-decoration: none !important; }
-  .mobile-search-fab:focus-visible { outline: 3px solid #ffbf47; outline-offset: 3px; }
+  .mobile-nav { display: flex !important; position: fixed; left: 12px; right: 12px; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); background: var(--background-color, white); border: 1px solid #9ca3af; border-radius: 14px; box-shadow: 0 3px 15px #0003; z-index: 999; padding: 5px; gap: 4px; }
+  .mobile-nav a { flex: 1; min-width: 0; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: inherit !important; text-decoration: none !important; font-size: 12px; font-weight: 600; }
+  .mobile-nav a span { font-size: 20px; line-height: 1.3; }
+  .stMainBlockContainer { padding-bottom: 12rem !important; }
+  [data-testid="stExpander"] summary { min-height: 44px; }
+
 }
 </style>
 """)
@@ -177,7 +182,7 @@ def export_excel(frame):
     return out.getvalue()
 
 if orders:
-    df = pd.DataFrame([v['data'] for v in orders.values()])
+    df = pd.DataFrame([{**v['data'], '_review': bool(v.get('review'))} for v in orders.values()])
     
     def extract_short_model(desc):
         if not isinstance(desc, str):
@@ -219,7 +224,7 @@ if orders:
             col_left, col_right = st.columns([7, 3])
         
         with col_left:
-            st.subheader("🗓️ 입고 일정 캘린더 (오늘 기준 정렬)")
+            st.subheader("🗓️ 입고 일정 캘린더 (오늘 기준 정렬)", anchor="calendar-top")
             
 
             
@@ -279,30 +284,20 @@ if orders:
                 
                 day_items = df_filtered[df_filtered['기준일자_str'] == d_str]
                 
-                with st.container(border=True, key=f"day_card_{d:%Y%m%d}"):
-                    col_d1, col_d2, col_d3 = st.columns([2, 6, 1])
-                    with col_d1:
-                        st.markdown(date_title)
-                    with col_d2:
-                        if not day_items.empty:
-                            for _, row in day_items.iterrows():
-                                m_name = row['단축모델명']
-                                qty = row['출고 예정 수량 (PGI 전)']
-                                uom = row['단위 (UOM)']
-                                
-                                # 취소 상태 판별 (라인 상태 또는 전체 주문 상태에 '취소' 단어가 포함된 경우)
-                                line_status = str(row.get('라인 상태', ''))
-                                total_status = str(row.get('전체 주문 상태', ''))
-                                is_cancelled = ('취소' in line_status) or ('취소' in total_status)
-                                
-                                if is_cancelled:
-                                    st.markdown(f":red[• **[취소됨]** {m_name} / {qty} {uom}]")
-                                else:
-                                    st.markdown(f"• {m_name} / {qty} {uom}")
-                        else:
-                            st.markdown("-")
-                    with col_d3:
-                        st.markdown(f"**{len(day_items)}건**")
+                today = d == base_date
+                if today:
+                    st.html('<div id="today-schedule"></div>')
+                label = f"{d:%m/%d} ({w_kr}) · {len(day_items)}건"
+                label = ("🔵 오늘 · " if today else "🟢 " if d > base_date else "⚪ ") + label
+                if holiday_name:
+                    label += f" · {holiday_name}"
+                with st.expander(label, expanded=today):
+                    if day_items.empty:
+                        st.caption("입고 예정 없음")
+                    for _, row in day_items.sort_values('단축모델명').iterrows():
+                        cancelled = '취소' in str(row.get('라인 상태','')) or '취소' in str(row.get('전체 주문 상태',''))
+                        status = ':red[**취소**]' if cancelled else ':orange[**확인 필요**]' if row.get('_review') else ':blue[**오늘**]' if today else ':green[**예정**]' if d > base_date else '과거 일정'
+                        st.markdown(f"{status} · **{row['단축모델명']}** / {row['출고 예정 수량 (PGI 전)']} {row['단위 (UOM)']}")
 
             if st.session_state.show_past and past_date_list:
                 st.markdown("### 📂 [과거 이력 내역]")
@@ -328,22 +323,28 @@ if orders:
             st.markdown("---")
             st.download_button(
                 label="📥 현재 정리된 캘린더/일정표 엑셀로 다운로드",
-                data=export_excel(df_filtered),
+                data=export_excel(df_filtered.drop(columns=['_review'], errors='ignore')),
                 file_name="입고일정표_정리완료.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
 
         with col_right:
             st.subheader("🔍 제품별 입고 일정 검색", anchor="product-search")
-            st.html('''<a class="mobile-search-fab" href="#product-search" aria-label="제품별 입고 일정 검색으로 이동" title="제품 검색"><span aria-hidden="true" style="font-size:26px;line-height:1">🔍</span></a>''')
+            st.html('''<nav class="mobile-nav" aria-label="빠른 이동"><a href="#today-schedule"><span aria-hidden="true">📅</span>오늘 일정</a><a href="#product-search"><span aria-hidden="true">🔍</span>제품 검색</a><a href="#calendar-top"><span aria-hidden="true">↑</span>맨 위로</a></nav>''')
             st.markdown("<p style='font-size: 13px; color: #666;'>특정 제품의 예정된 입고 일정을 전부 조회합니다. (지난 일정 제외)</p>", unsafe_allow_html=True)
             
-            unique_models = sorted(df_filtered['단축모델명'].dropna().unique().tolist())
+            query = st.text_input("통합 검색", placeholder="제품명, 제품 번호, 주문 번호, 납품처")
+            search_frame = df_filtered[df_filtered['기준일자'] >= base_date].copy()
+            if query.strip():
+                fields = ['단축모델명','제품 설명','3M 제품 번호','3M 주문 번호','납품처 이름','고객 이름']
+                haystack = search_frame.reindex(columns=fields).fillna('').astype(str).agg(' '.join, axis=1)
+                search_frame = search_frame[haystack.str.contains(query.strip(), case=False, regex=False)]
+            unique_models = sorted(search_frame['단축모델명'].dropna().unique().tolist())
             selected_model = st.selectbox("조회할 제품 선택", options=["-- 전체 제품 선택 --"] + unique_models)
             
-            if selected_model != "-- 전체 제품 선택 --":
+            if selected_model != "-- 전체 제품 선택 --" or query.strip():
                 today_str = base_date.strftime('%Y-%m-%d')
-                product_schedules = df_filtered[(df_filtered['단축모델명'] == selected_model) & (df_filtered['기준일자_str'] >= today_str)]
+                product_schedules = search_frame if selected_model == '-- 전체 제품 선택 --' else search_frame[search_frame['단축모델명'] == selected_model]
                 product_schedules = product_schedules.sort_values(by='기준일자')
                 
                 st.markdown(f"**📦 [{selected_model}] 입고 예정 내역 ({len(product_schedules)}건)**")
@@ -360,13 +361,16 @@ if orders:
                         is_cancelled = ('취소' in line_status) or ('취소' in total_status)
                         
                         if is_cancelled:
-                            st.info(f"📅 **{p_date}**\n\n- 수량: :red[**[취소됨] {p_qty} {p_uom}**]\n- 납품처: {p_client}")
+                            st.info(f"📅 **{p_date} · {prow['단축모델명']}**\n\n- 수량: :red[**[취소됨] {p_qty} {p_uom}**]\n- 납품처: {p_client}")
                         else:
-                            st.info(f"📅 **{p_date}**\n\n- 수량: **{p_qty} {p_uom}**\n- 납품처: {p_client}")
+                            st.info(f"📅 **{p_date} · {prow['단축모델명']}**\n\n- 수량: **{p_qty} {p_uom}**\n- 납품처: {p_client}")
                 else:
                     st.warning("해당 제품의 향후 입고 예정 일정이 없습니다.")
             else:
                 st.info("위에서 제품을 선택하시면 예정된 모든 입고 일정이 이 곳에 표시됩니다.")
+
+            with st.expander("📱 스마트폰 홈 화면에 추가하는 방법"):
+                st.markdown("**안드로이드:** Chrome에서 앱 주소를 열고 ⋮ 메뉴 → 홈 화면에 추가.\n\n**아이폰:** Safari에서 앱 주소를 열고 공유 버튼 → 홈 화면에 추가.\n\n카카오톡 내부 브라우저에서는 먼저 외부 브라우저로 열어 주세요.")
 
     with tab2:
         st.subheader("🏷️ 단축 모델명 매핑 관리 (직접 수정)")
