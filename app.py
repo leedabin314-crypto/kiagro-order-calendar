@@ -238,6 +238,22 @@ if orders:
     df_filtered = df_filtered.dropna(subset=['기준일자'])
     df_filtered['기준일자_str'] = df_filtered['기준일자'].dt.strftime('%Y-%m-%d')
 
+    from pathlib import Path
+    import streamlit.components.v1 as components
+    import math
+    voice_rows = []
+    for _, r in df_filtered.iterrows():
+        try:
+            qty = float(r['출고 예정 수량 (PGI 전)'])
+            if not math.isfinite(qty): qty = None
+        except (ValueError, TypeError): qty = None
+        voice_rows.append(dict(model=str(r['단축모델명']), code=str(r.get('3M 제품 번호','')), date=str(r['기준일자_str']), qty=qty, unit=str(r['단위 (UOM)']), cancel=('취소' in str(r.get('라인 상태','')) or '취소' in str(r.get('전체 주문 상태',''))), review=bool(r.get('_review',False))))
+    updated = '마지막 일정 업데이트: 저장 이력 없음' if last_excel_update is None else '마지막 일정 업데이트: '+last_excel_update[0].astimezone(ZoneInfo('Asia/Seoul')).strftime('%Y년 %m월 %d일 %H시 %M분')+' 한국 시간'
+    payload = json.dumps(dict(rows=voice_rows,today=base_date.strftime('%Y-%m-%d'),updated=updated), ensure_ascii=True).replace('<', '\\u003c')
+    st.subheader('🎙 AI 음성 비서', anchor='voice-assistant')
+    with st.expander('음성 비서 열기', expanded=False):
+        components.html(Path(__file__).with_name('voice.html').read_text(encoding='utf-8').replace('__DATA__',payload), height=590, scrolling=True)
+
     tab1, tab2, tab3 = st.tabs(["📅 입고 캘린더 메인", "🏷️ 모델명 매핑 관리", "📋 파싱된 원본 데이터"])
     
     with tab1:
@@ -352,7 +368,7 @@ if orders:
 
         with col_right:
             st.subheader("🔍 제품별 입고 일정 검색", anchor="product-search")
-            st.html('''<nav class="mobile-nav" aria-label="빠른 이동"><a href="#today-schedule"><span aria-hidden="true">📅</span>오늘 일정</a><a href="#product-search"><span aria-hidden="true">🔍</span>제품 검색</a><a href="#calendar-top"><span aria-hidden="true">↑</span>맨 위로</a></nav>''')
+            st.html('''<nav class="mobile-nav" aria-label="빠른 이동"><a href="#today-schedule"><span aria-hidden="true">📅</span>오늘 일정</a><a href="#product-search"><span aria-hidden="true">🔍</span>제품 검색</a><a href="#voice-assistant"><span aria-hidden="true">🎙</span>음성 비서</a><a href="#calendar-top"><span aria-hidden="true">↑</span>맨 위로</a></nav>''')
             st.markdown("<p style='font-size: 13px; color: #666;'>특정 제품의 예정된 입고 일정을 전부 조회합니다. (지난 일정 제외)</p>", unsafe_allow_html=True)
             
             query = st.text_input("통합 검색", placeholder="제품명, 제품 번호, 주문 번호, 납품처")
