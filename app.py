@@ -57,15 +57,48 @@ HOLIDAYS_2026_INFO = {
 
 base_date = datetime.now(ZoneInfo("Asia/Seoul")).replace(hour=0,minute=0,second=0,microsecond=0,tzinfo=None)
 st.sidebar.caption(f"오늘 (한국 시간): {base_date:%Y-%m-%d}")
+stage = "SECRETS"
 try:
     dsn = st.secrets["DATABASE_URL"]
     admin_pin = str(st.secrets["ADMIN_PIN"])
-    if not admin_pin: raise ValueError("PIN required")
+    if not admin_pin or not isinstance(dsn, str) or not dsn.strip():
+        raise ValueError("invalid settings")
+    stage = "URI"
+    from psycopg.conninfo import conninfo_to_dict
+    params = conninfo_to_dict(dsn)
+    if not all(params.get(k) for k in ("host", "user", "password", "dbname")):
+        raise ValueError("missing connection parameters")
+    stage = "CONNECT"
     with connect(dsn) as conn:
+        stage = "SETUP"
         setup(conn)
+        stage = "READ"
         orders, mapping = read(conn)
-except Exception:
+        stage = "COMMIT"
+except Exception as exc:
+    # Never print exception text, DSN, credentials or traceback.
+    import logging
+    msg = str(exc).lower()
+    code = getattr(exc, "sqlstate", None)
+    if code == "28P01" or "password authentication failed" in msg:
+        reason = "AUTH_PASSWORD"
+    elif "tenant or user not found" in msg:
+        reason = "POOLER_USER"
+    elif "could not translate host" in msg or "name or service not known" in msg:
+        reason = "DNS"
+    elif "ssl" in msg or "certificate" in msg:
+        reason = "SSL"
+    elif "timeout" in msg or "timed out" in msg:
+        reason = "TIMEOUT"
+    elif code == "42501" or "permission denied" in msg:
+        reason = "PERMISSION"
+    elif "connection refused" in msg or "network is unreachable" in msg:
+        reason = "NETWORK"
+    else:
+        reason = "OTHER"
+    logging.getLogger("calendar").warning("DB_DIAG stage=%s reason=%s", stage, reason)
     st.error("영구 데이터베이스 연결 설정을 확인하세요. 기존 데이터는 변경하지 않았습니다.")
+    st.info(f"진단 코드: {stage} / {reason}")
     st.stop()
 st.session_state.model_mapping = mapping
 pin = st.sidebar.text_input("관리자 PIN", type="password")
