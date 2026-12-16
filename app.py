@@ -1,6 +1,10 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from io import BytesIO
+import json, hmac
+from storage import connect, setup, read, save, merge, KEYS
 
 # 페이지 설정
 st.set_page_config(page_title="3M 입고 일정 캘린더 관리 시스템", layout="wide")
@@ -51,8 +55,60 @@ HOLIDAYS_2026_INFO = {
     "2026-12-25": "크리스마스"
 }
 
-if uploaded_file is not None:
-    df = pd.read_excel(uploaded_file)
+base_date = datetime.now(ZoneInfo("Asia/Seoul")).replace(hour=0,minute=0,second=0,microsecond=0,tzinfo=None)
+st.sidebar.caption(f"오늘 (한국 시간): {base_date:%Y-%m-%d}")
+try:
+    dsn = st.secrets["DATABASE_URL"]
+    admin_pin = str(st.secrets["ADMIN_PIN"])
+    if not admin_pin: raise ValueError("PIN required")
+    with connect(dsn) as conn:
+        setup(conn)
+        orders, mapping = read(conn)
+except Exception:
+    st.error("영구 데이터베이스 연결 설정을 확인하세요. 기존 데이터는 변경하지 않았습니다.")
+    st.stop()
+st.session_state.model_mapping = mapping
+pin = st.sidebar.text_input("관리자 PIN", type="password")
+admin = hmac.compare_digest(pin.encode(), admin_pin.encode())
+full = st.sidebar.checkbox("전체 주문 현황 파일입니다", value=False)
+if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploaded_file is None):
+    try:
+        incoming = pd.read_excel(uploaded_file, dtype={k:str for k in KEYS})
+        required = KEYS + ['제품 설명','실제 출고일','헤더 납품요청일','최신 예상 배송일','출고 예정 수량 (PGI 전)','단위 (UOM)','납품처 이름','고객 이름','라인 상태']
+        if any(k not in incoming for k in required) or incoming.empty: raise ValueError("필수 열 누락 또는 빈 파일")
+        dates = pd.concat([pd.to_datetime(incoming[k],errors='coerce') for k in ['헤더 납품요청일','최신 예상 배송일']],axis=1).max(axis=1)
+        incoming['기준일자_str'] = dates.dt.strftime('%Y-%m-%d')
+        if incoming['기준일자_str'].isna().any(): raise ValueError("예정일 누락 행을 확인하세요.")
+        records = json.loads(incoming.to_json(orient='records',date_format='iso',force_ascii=False))
+        with connect(dsn) as conn:
+            old, mapping = read(conn,True)
+            orders, counts = merge(old,records,base_date.strftime('%Y-%m-%d'),full)
+            save(conn,orders,mapping,old,counts)
+        st.sidebar.success(f"신규 {counts['new']} / 수정 {counts['updated']} / 유지 {counts['same']} / 확인 {counts['missing']}")
+    except ValueError as e: st.sidebar.error(str(e))
+    except Exception: st.sidebar.error("저장 실패: 데이터베이스 또는 파일 형식을 확인하세요.")
+if admin:
+    pending={k:v for k,v in orders.items() if v.get('review')}
+    if pending:
+        st.sidebar.warning(f"누락 주문 확인 {len(pending)}건")
+        choice=st.sidebar.selectbox("확인할 주문",list(pending),format_func=lambda k: str(pending[k]['data'].get('3M 주문 번호'))+' / '+str(pending[k]['data'].get('제품 설명')))
+        if st.sidebar.button("선택 주문 취소 확정"):
+            with connect(dsn) as conn:
+                old,mapping=read(conn,True)
+                if old.get(choice,{}).get('review'):
+                    import copy
+                    orders=copy.deepcopy(old)
+                    orders[choice]['data']['라인 상태']='관리자 확인 취소'
+                    orders[choice]['review']=False
+                    save(conn,orders,mapping,old,{'cancelled':choice})
+            st.rerun()
+def export_excel(frame):
+    out=BytesIO()
+    frame.to_excel(out,index=False)
+    return out.getvalue()
+
+if orders:
+    df = pd.DataFrame([v['data'] for v in orders.values()])
     
     def extract_short_model(desc):
         if not isinstance(desc, str):
@@ -83,7 +139,7 @@ if uploaded_file is not None:
 
     df['기준일자'] = df.apply(determine_target_date, axis=1)
     
-    df_filtered = df[df['실제 출고일'].isna()].copy()
+    df_filtered = df[(df['실제 출고일'].isna()) | (df['기준일자'] < base_date)].copy()
     df_filtered = df_filtered.dropna(subset=['기준일자'])
     df_filtered['기준일자_str'] = df_filtered['기준일자'].dt.strftime('%Y-%m-%d')
 
@@ -95,7 +151,7 @@ if uploaded_file is not None:
         with col_left:
             st.subheader("🗓️ 입고 일정 캘린더 (오늘 기준 정렬)")
             
-            base_date = datetime(2026, 11, 18) # 오늘 기준일자
+
             
             c_b1, c_b2, c_b3 = st.columns([2, 2, 2])
             with c_b1:
@@ -201,7 +257,7 @@ if uploaded_file is not None:
             st.markdown("---")
             st.download_button(
                 label="📥 현재 정리된 캘린더/일정표 엑셀로 다운로드",
-                data=uploaded_file.getvalue(),
+                data=export_excel(df_filtered),
                 file_name="입고일정표_정리완료.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
@@ -251,12 +307,14 @@ if uploaded_file is not None:
         map_df = pd.DataFrame(mapping_data)
         edited_df = st.data_editor(map_df, key="model_editor", num_rows="dynamic", use_container_width=True)
         
-        if st.button("💾 매핑 변경사항 저장"):
+        if st.button("💾 매핑 변경사항 저장", disabled=not admin):
             new_mapping = {}
             for _, row in edited_df.iterrows():
                 new_mapping[row['제품 설명']] = row['지정된 단축 모델명']
-            st.session_state.model_mapping = new_mapping
-            st.success("모델명 매핑이 저장되었습니다!")
+            with connect(dsn) as conn:
+                old, previous_mapping = read(conn,True)
+                save(conn,old,new_mapping,old,{"previous_mapping":previous_mapping})
+            st.rerun()
 
     with tab3:
         st.subheader("📋 파싱된 전체 주문 데이터")
