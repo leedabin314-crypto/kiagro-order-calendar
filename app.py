@@ -291,7 +291,7 @@ if orders:
                 label = ("🔵 오늘 · " if today else "🟢 " if d > base_date else "⚪ ") + label
                 if holiday_name:
                     label += f" · {holiday_name}"
-                with st.expander(label, expanded=today):
+                with st.expander(label, expanded=True):
                     if day_items.empty:
                         st.caption("입고 예정 없음")
                     for _, row in day_items.sort_values('단축모델명').iterrows():
