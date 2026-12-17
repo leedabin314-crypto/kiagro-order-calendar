@@ -5,6 +5,11 @@ from psycopg.types.json import Jsonb
 KEYS = ['3M 주문 번호','주문 품목 번호','3M 제품 번호']
 OBD = '납품서 (OBD#)'
 
+def ref(row):
+    v = str(row.get(OBD) or '').strip()
+    if v.lower() in ('', 'nan', 'none', 'null', 'nat', '0', '0.0', '-'): return ''
+    return v[:-2] if v.endswith('.0') and v[:-2].isdigit() else v
+
 def identity(row):
     return tuple(str(row.get(k) or '').strip() for k in KEYS)
 
@@ -19,17 +24,21 @@ def merge(old, incoming, today, full, protected=()):
     blocked=set()
     counts['conflicts']=[]
     counts['candidates']=[]
-    def ref(r): return str(r.get(OBD) or '').strip()
     def signature(r):
         return tuple(str(r.get(c) or '') for c in ('최신 예상 배송일','최신 예상 출고일','출고 예정 수량 (PGI 전)','출고 수량 (PGI 완료)'))
     for key, batch in groups.items():
+        # Exact duplicate source rows are ambiguous without a unique delivery reference.
+        # Do not silently collapse potentially legitimate split shipments.
         existing=[k for k,v in rows.items() if identity(v['data'])==key]
         if key in protected and sorted(json.dumps(rows[k]['data'],sort_keys=True) for k in existing)!=sorted(json.dumps(r,sort_keys=True) for r in batch):
             blocked.update(existing); counts['conflicts'].append(' / '.join(key)); counts['candidates'].append([list(key),batch]); continue
+        if len({json.dumps(r,sort_keys=True) for r in batch}) != len(batch):
+            blocked.update(existing); counts['conflicts'].append(' / '.join(key)); counts['candidates'].append([list(key),batch]); continue
         available=set(existing); assigned={}
         # Match unique delivery references, then exact shipment signatures.
-        for mode in ('ref','signature','quantity'):
+        for mode in ('exact','ref','signature','quantity'):
             def token(r):
+                if mode=='exact': return json.dumps(r,sort_keys=True)
                 if mode=='ref': return ref(r) or None
                 if mode=='signature': return signature(r)
                 return str(r.get('출고 예정 수량 (PGI 전)')) if r.get('출고 예정 수량 (PGI 전)') is not None else None
@@ -47,7 +56,7 @@ def merge(old, incoming, today, full, protected=()):
             if not ref(r) or not ref(rows[k]['data']) or ref(r)==ref(rows[k]['data']):
                 assigned[remaining.pop()]=k; available.remove(k)
         # Do not guess when old and new unreferenced shipments cannot be matched.
-        if remaining and available and any(not ref(batch[i]) or any(not ref(rows[k]['data']) for k in available) for i in remaining):
+        if (remaining and available) or (available and any(not rows[k]['data'].get('실제 출고일') and '취소' not in str(rows[k]['data'].get('라인 상태')) for k in available)):
             blocked.update(existing); counts['conflicts'].append(' / '.join(key)); counts['candidates'].append([list(key),batch]); continue
         import uuid
         for i,row in enumerate(batch):
@@ -139,3 +148,16 @@ def resolve(conn,rid,action,reason,edited=None):
     new={k:v for k,v in old.items() if k not in current}; new.update(replacement)
     save(conn,new,mapping,old,{'split_review':rid,'action':action,'reason':reason})
     conn.execute('UPDATE split_review SET status=%s,after_rows=%s,reason=%s,resolved_at=now() WHERE id=%s',(target,Jsonb(replacement),reason,rid))
+
+
+def reset_schedule(conn, today, all_rows=False):
+    old,mapping=read(conn,True)
+    removed={k:v for k,v in old.items() if all_rows or not v['data'].get('기준일자_str') or v['data']['기준일자_str']>=today}
+    if not removed: return 0
+    keys={identity(v['data']) for v in removed.values()}
+    # Save complete state and review status before any deletion, atomically.
+    review_backup=conn.execute('SELECT to_jsonb(r) FROM split_review r').fetchall()
+    save(conn,{k:v for k,v in old.items() if k not in removed},mapping,old,{'reset':True,'scope':'all' if all_rows else 'future','mapping_backup':mapping,'review_backup':[r[0] for r in review_backup]})
+    for key in keys:
+        conn.execute("UPDATE split_review SET status='superseded' WHERE group_key=%s AND status IN ('pending','hold','applied','kept','restored')",(Jsonb(list(key)),))
+    return len(removed)

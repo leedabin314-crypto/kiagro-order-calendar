@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from io import BytesIO
 import json, hmac
-from storage import connect, setup, read, save, merge, KEYS, review_setup, reviews, protected_keys, record_candidates, resolve, recent_changes
+from storage import connect, setup, read, save, merge, KEYS, review_setup, reviews, protected_keys, record_candidates, resolve, recent_changes, reset_schedule
 
 # 페이지 설정
 st.set_page_config(page_title="3M 입고 일정 캘린더 관리 시스템", layout="wide")
@@ -185,6 +185,7 @@ def determine_target_date(row):
 if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploaded_file is None):
     try:
         incoming = pd.read_excel(uploaded_file, dtype={k:str for k in KEYS + ['납품서 (OBD#)']})
+        incoming.columns = incoming.columns.str.strip()
         required = KEYS + ['제품 설명','실제 출고일','헤더 납품요청일','최신 예상 배송일','출고 예정 수량 (PGI 전)','단위 (UOM)','납품처 이름','고객 이름','라인 상태']
         if any(k not in incoming for k in required) or incoming.empty: raise ValueError("필수 열 누락 또는 빈 파일")
         incoming.columns = incoming.columns.str.strip()
@@ -208,6 +209,20 @@ if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploade
     except ValueError as e: st.sidebar.error(str(e))
     except Exception: st.sidebar.error("저장 실패: 데이터베이스 또는 파일 형식을 확인하세요.")
 if admin:
+    with st.sidebar.expander("⚠️ 일정 초기화 (관리자 전용)"):
+        scope = st.radio("초기화 범위", ["오늘 및 미래 일정", "전체 일정"], key="reset_scope")
+        st.warning("선택 범위의 주문을 삭제합니다. 제품명 매핑은 유지되며 기존 상태는 DB 이력에 백업됩니다. 초기화 후 최신 엑셀을 저장하세요.")
+        confirm = st.text_input("확인 문구: 일정 초기화", key="reset_confirm")
+        if st.button("일정 초기화 실행", disabled=confirm != "일정 초기화", key="reset_execute"):
+            try:
+                with connect(dsn) as conn:
+                    n = reset_schedule(conn, base_date.strftime('%Y-%m-%d'), scope == "전체 일정")
+                st.session_state['reset_notice'] = f"{n}건 초기화 완료. 최신 엑셀을 저장하세요."
+                st.rerun()
+            except Exception:
+                st.error("초기화 실패: 데이터베이스를 확인하세요.")
+    if 'reset_notice' in st.session_state:
+        st.sidebar.success(st.session_state.pop('reset_notice'))
     pending={k:v for k,v in orders.items() if v.get('review')}
     if pending:
         st.sidebar.warning(f"누락 주문 확인 {len(pending)}건")
