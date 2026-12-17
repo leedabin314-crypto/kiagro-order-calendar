@@ -389,7 +389,7 @@ if orders:
 
         with col_right:
             st.subheader("🔍 제품별 입고 일정 검색", anchor="product-search")
-            st.html('''<nav class="mobile-nav" aria-label="빠른 이동"><a href="#today-schedule"><span aria-hidden="true">📅</span>오늘 일정</a><a href="#product-search"><span aria-hidden="true">🔍</span>제품 검색</a><a href="#voice-assistant"><span aria-hidden="true">🎙</span>음성 비서</a><a href="#schedule-changes"><span aria-hidden="true">📆</span>일정 변동</a><a href="#calendar-top"><span aria-hidden="true">↑</span>맨 위로</a></nav>''')
+            st.html('''<nav class="mobile-nav" aria-label="빠른 이동"><a href="#today-schedule"><span aria-hidden="true">📅</span>오늘 일정</a><a href="#product-search"><span aria-hidden="true">🔍</span>제품 검색</a><a href="#voice-assistant"><span aria-hidden="true">🎙</span>음성 비서</a><label class="change-mobile-launch" for="change-popup-toggle"><span aria-hidden="true">📆</span>일정 변동</label><a href="#calendar-top"><span aria-hidden="true">↑</span>맨 위로</a></nav>''')
             st.markdown("<p style='font-size: 13px; color: #666;'>특정 제품의 예정된 입고 일정을 전부 조회합니다. (지난 일정 제외)</p>", unsafe_allow_html=True)
             
             query = st.text_input("통합 검색", placeholder="제품명, 제품 번호, 주문 번호, 납품처")
