@@ -169,12 +169,26 @@ st.session_state.model_mapping = mapping
 pin = st.sidebar.text_input("관리자 PIN", type="password")
 admin = hmac.compare_digest(pin.encode(), admin_pin.encode())
 full = st.sidebar.checkbox("전체 주문 현황 파일입니다", value=False)
+def determine_target_date(row):
+    h_req = pd.to_datetime(row.get('헤더 납품요청일'), errors='coerce')
+    latest_del = pd.to_datetime(row.get('최신 예상 배송일'), errors='coerce')
+    obd = row.get('납품서 (OBD#)')
+    confirmed = pd.notna(obd) and str(obd).strip().lower() not in ('', 'nan', 'none', 'null', 'nat', '0', '0.0', '-')
+    if confirmed and pd.notna(latest_del):
+        return latest_del
+    if pd.isna(h_req):
+        return latest_del
+    if pd.isna(latest_del):
+        return h_req
+    return max(h_req, latest_del)
+
 if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploaded_file is None):
     try:
-        incoming = pd.read_excel(uploaded_file, dtype={k:str for k in KEYS})
+        incoming = pd.read_excel(uploaded_file, dtype={k:str for k in KEYS + ['납품서 (OBD#)']})
         required = KEYS + ['제품 설명','실제 출고일','헤더 납품요청일','최신 예상 배송일','출고 예정 수량 (PGI 전)','단위 (UOM)','납품처 이름','고객 이름','라인 상태']
         if any(k not in incoming for k in required) or incoming.empty: raise ValueError("필수 열 누락 또는 빈 파일")
-        dates = pd.concat([pd.to_datetime(incoming[k],errors='coerce') for k in ['헤더 납품요청일','최신 예상 배송일']],axis=1).max(axis=1)
+        incoming.columns = incoming.columns.str.strip()
+        dates = pd.to_datetime(incoming.apply(determine_target_date, axis=1), errors='coerce')
         incoming['기준일자_str'] = dates.dt.strftime('%Y-%m-%d')
         if incoming['기준일자_str'].isna().any(): raise ValueError("예정일 누락 행을 확인하세요.")
         records = json.loads(incoming.to_json(orient='records',date_format='iso',force_ascii=False))
@@ -232,23 +246,8 @@ if orders:
 
     df['단축모델명'] = df['제품 설명'].apply(extract_short_model)
     
-    def determine_target_date(row):
-        h_req = pd.to_datetime(row.get('헤더 납품요청일'), errors='coerce')
-        latest_del = pd.to_datetime(row.get('최신 예상 배송일'), errors='coerce')
-        
-        if pd.isna(h_req) and pd.isna(latest_del):
-            return pd.NaT
-        if pd.isna(h_req):
-            return latest_del
-        if pd.isna(latest_del):
-            return h_req
-            
-        if latest_del > h_req:
-            return latest_del
-        else:
-            return h_req
-
-    df['기준일자'] = df.apply(determine_target_date, axis=1)
+    # Use the saved date so display and change history agree; re-upload applies new rules.
+    df['기준일자'] = pd.to_datetime(df.get('기준일자_str', df.apply(determine_target_date, axis=1)), errors='coerce')
     
     df_filtered = df[(df['실제 출고일'].isna()) | (df['기준일자'] < base_date)].copy()
     df_filtered = df_filtered.dropna(subset=['기준일자'])
