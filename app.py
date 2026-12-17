@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from io import BytesIO
 import json, hmac
-from storage import connect, setup, read, save, merge, KEYS, review_setup, reviews, protected_keys, record_candidates, resolve
+from storage import connect, setup, read, save, merge, KEYS, review_setup, reviews, protected_keys, record_candidates, resolve, recent_changes
 
 # 페이지 설정
 st.set_page_config(page_title="3M 입고 일정 캘린더 관리 시스템", layout="wide")
@@ -43,7 +43,7 @@ st.html("""
   [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) { grid-area: 2 / 1 / 3 / 3; }
   [class*="st-key-day_card_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) { grid-area: 1 / 2; text-align: right; }
   .mobile-nav { display: flex !important; position: fixed; left: 12px; right: 12px; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); background: var(--background-color, white); border: 1px solid #9ca3af; border-radius: 14px; box-shadow: 0 3px 15px #0003; z-index: 999; padding: 5px; gap: 4px; }
-  .mobile-nav a { flex: 1; min-width: 0; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: inherit !important; text-decoration: none !important; font-size: 12px; font-weight: 600; }
+  .mobile-nav a { flex: 1; min-width: 0; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: inherit !important; text-decoration: none !important; font-size: 10px; font-weight: 600; }
   .mobile-nav a span { font-size: 20px; line-height: 1.3; }
   .stMainBlockContainer { padding-bottom: 12rem !important; }
   [data-testid="stExpander"] summary { min-height: 44px; }
@@ -52,7 +52,7 @@ st.html("""
 </style>
 """)
 
-st.title("📦 3M 입고 일정 캘린더 자동 생성기")
+title_slot = st.container()
 st.markdown("사무실 직원 공유용 실무 대시보드 | 취소 건 빨간색 강조 및 오늘 기준 정렬")
 
 # 세션 스테이트 초기화
@@ -138,6 +138,7 @@ try:
         orders, mapping = read(conn)
         last_excel_update = read_last_excel_update(conn)
         review_items = reviews(conn)
+        change_items = recent_changes(conn)
         stage = "COMMIT"
 except Exception as exc:
     # Never print exception text, DSN, credentials or traceback.
@@ -184,6 +185,7 @@ if st.sidebar.button("엑셀 변경사항 저장", disabled=not admin or uploade
             save(conn,new_orders,mapping,old,counts)
             new_update = read_last_excel_update(conn)
             review_items = reviews(conn)
+            change_items = recent_changes(conn)
         orders = new_orders
         last_excel_update = new_update
         st.sidebar.success(f"신규 {counts['new']} / 수정 {counts['updated']} / 유지 {counts['same']} / 확인 {counts['missing']}")
@@ -210,6 +212,11 @@ def export_excel(frame):
     out=BytesIO()
     frame.to_excel(out,index=False)
     return out.getvalue()
+
+from change_ui import render_changes
+with title_slot:
+    change_count = render_changes(st, change_items, mapping)
+    st.title("📦 3M 입고 일정 캘린더 자동 생성기")
 
 if orders:
     df = pd.DataFrame([{**v['data'], '_review': bool(v.get('review'))} for v in orders.values()])
@@ -382,7 +389,7 @@ if orders:
 
         with col_right:
             st.subheader("🔍 제품별 입고 일정 검색", anchor="product-search")
-            st.html('''<nav class="mobile-nav" aria-label="빠른 이동"><a href="#today-schedule"><span aria-hidden="true">📅</span>오늘 일정</a><a href="#product-search"><span aria-hidden="true">🔍</span>제품 검색</a><a href="#voice-assistant"><span aria-hidden="true">🎙</span>음성 비서</a><a href="#calendar-top"><span aria-hidden="true">↑</span>맨 위로</a></nav>''')
+            st.html('''<nav class="mobile-nav" aria-label="빠른 이동"><a href="#today-schedule"><span aria-hidden="true">📅</span>오늘 일정</a><a href="#product-search"><span aria-hidden="true">🔍</span>제품 검색</a><a href="#voice-assistant"><span aria-hidden="true">🎙</span>음성 비서</a><a href="#schedule-changes"><span aria-hidden="true">📆</span>일정 변동</a><a href="#calendar-top"><span aria-hidden="true">↑</span>맨 위로</a></nav>''')
             st.markdown("<p style='font-size: 13px; color: #666;'>특정 제품의 예정된 입고 일정을 전부 조회합니다. (지난 일정 제외)</p>", unsafe_allow_html=True)
             
             query = st.text_input("통합 검색", placeholder="제품명, 제품 번호, 주문 번호, 납품처")

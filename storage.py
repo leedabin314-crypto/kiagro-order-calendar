@@ -75,7 +75,24 @@ def setup(conn):
 def read(conn, lock=False):
     return conn.execute('SELECT orders,mapping FROM calendar_state WHERE id=1'+(' FOR UPDATE' if lock else '')).fetchone()
 
+def date_changes(previous, rows):
+    from datetime import date
+    result=[]
+    for k in previous.keys() & rows.keys():
+        a,b=previous[k]['data'],rows[k]['data']
+        if identity(a)!=identity(b) or b.get('실제 출고일') or '취소' in str(b.get('라인 상태'))+str(b.get('전체 주문 상태')): continue
+        try:
+            old=date.fromisoformat(a['기준일자_str']); new=date.fromisoformat(b['기준일자_str'])
+        except (ValueError,TypeError,KeyError): continue
+        if old!=new: result.append(dict(old=str(old),new=str(new),days=(new-old).days,description=b.get('제품 설명'),qty=b.get('출고 예정 수량 (PGI 전)'),unit=b.get('단위 (UOM)'),order=b.get('3M 주문 번호')))
+    return result
+
+def recent_changes(conn):
+    return conn.execute("SELECT created_at, summary->'date_changes' FROM calendar_history WHERE created_at > now()-interval '48 hours' AND summary ? 'date_changes' ORDER BY id DESC").fetchall()
+
 def save(conn, rows, mapping, previous, summary):
+    if 'new' in summary and 'updated' in summary:
+        summary={**summary,'date_changes':date_changes(previous,rows)}
     conn.execute('INSERT INTO calendar_history(previous,summary) VALUES (%s,%s)',(Jsonb(previous),Jsonb(summary)))
     conn.execute('UPDATE calendar_state SET orders=%s,mapping=%s WHERE id=1',(Jsonb(rows),Jsonb(mapping)))
 
